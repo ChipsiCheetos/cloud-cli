@@ -25,7 +25,7 @@ impl Default for AppConfig {
 impl AppConfig {
     fn dir() -> Result<PathBuf> {
         let mut dir =
-            dirs::config_dir().context("не удалось определить системный каталог конфигурации")?;
+            dirs::config_dir().context("failed to determine the system config directory")?;
         dir.push("fileshare-tui");
         Ok(dir)
     }
@@ -43,22 +43,21 @@ impl AppConfig {
         }
 
         let content = std::fs::read_to_string(&path)
-            .with_context(|| format!("не удалось прочитать {}", path.display()))?;
+            .with_context(|| format!("failed to read {}", path.display()))?;
         let cfg = serde_json::from_str(&content)
-            .with_context(|| format!("файл конфигурации повреждён: {}", path.display()))?;
+            .with_context(|| format!("config file is corrupted: {}", path.display()))?;
         Ok(cfg)
     }
 
     pub fn save(&self) -> Result<()> {
         let dir = Self::dir()?;
         std::fs::create_dir_all(&dir)
-            .with_context(|| format!("не удалось создать каталог {}", dir.display()))?;
+            .with_context(|| format!("failed to create directory {}", dir.display()))?;
 
         let path = dir.join("config.json");
-        let json =
-            serde_json::to_string_pretty(self).context("не удалось сериализовать конфигурацию")?;
+        let json = serde_json::to_string_pretty(self).context("failed to serialize the config")?;
         std::fs::write(&path, json)
-            .with_context(|| format!("не удалось записать {}", path.display()))?;
+            .with_context(|| format!("failed to write {}", path.display()))?;
         Ok(())
     }
 }
