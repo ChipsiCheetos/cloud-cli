@@ -106,9 +106,6 @@ pub enum PromptAction {
     PasswordForDelete {
         file_id: String,
     },
-    PasswordForPresigned {
-        file_id: String,
-    },
     PasswordForDownload {
         file_id: String,
         file_name: String,

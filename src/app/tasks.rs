@@ -78,21 +78,6 @@ pub(super) fn upload(
     });
 }
 
-pub(super) fn presigned(
-    tx: mpsc::Sender<Msg>,
-    client: ApiClient,
-    file_id: String,
-    password: Option<String>,
-) {
-    tokio::spawn(async move {
-        let result: Result<_, ApiError> = client
-            .download_url(&file_id, password.as_deref())
-            .await
-            .map(|url| (file_id.clone(), url));
-        let _ = tx.send(Msg::PresignedReady(result)).await;
-    });
-}
-
 pub(super) fn delete(
     tx: mpsc::Sender<Msg>,
     client: ApiClient,

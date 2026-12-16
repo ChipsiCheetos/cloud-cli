@@ -146,7 +146,7 @@ pub(super) fn draw_file_list(frame: &mut Frame, app: &App, view: &mut ViewState,
     }
 
     let mut help = String::from(
-        "↑↓ select · u upload · s download · c API link · p presigned · d delete · r refresh · q quit",
+        "↑↓ select · u upload · s download · c API link · d delete · r refresh · q quit",
     );
     if app.files_loading && !app.files.is_empty() {
         help.push_str(" · refreshing...");

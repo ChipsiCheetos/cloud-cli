@@ -37,7 +37,6 @@ pub enum Msg {
     },
     DownloadDone(Result<(String, PathBuf), ApiError>),
     DeleteDone(Result<(String, String), ApiError>),
-    PresignedReady(Result<(String, String), ApiError>),
 }
 
 pub struct App {
@@ -209,19 +208,6 @@ impl App {
                 }
                 Err(err) => self.notify(NotificationKind::Error, format!("delete failed: {err}")),
             },
-            Msg::PresignedReady(result) => match result {
-                Ok((file_id, url)) => {
-                    let name = self.file_name(&file_id);
-                    match self.copy_to_clipboard(&url) {
-                        Ok(()) => self.notify(
-                            NotificationKind::Success,
-                            format!("presigned link to \"{name}\" copied (60 s)"),
-                        ),
-                        Err(err) => self.notify(NotificationKind::Error, err),
-                    }
-                }
-                Err(err) => self.notify(NotificationKind::Error, format!("presigned link: {err}")),
-            },
         }
     }
 
@@ -315,8 +301,6 @@ impl App {
             self.open_upload();
         } else if is_char(key, 'c', 'с') {
             self.copy_api_link();
-        } else if is_char(key, 'p', 'з') {
-            self.request_presigned();
         } else if is_char(key, 's', 'ы') {
             self.request_download();
         } else if is_char(key, 'd', 'в') {
@@ -469,35 +453,6 @@ impl App {
         }
     }
 
-    fn request_presigned(&mut self) {
-        let Some(file) = self.selected_file().cloned() else {
-            self.notify(NotificationKind::Info, "no file selected".to_owned());
-            return;
-        };
-
-        if file.is_password_protected {
-            self.modal = Some(Modal::Prompt(Prompt {
-                title: format!(
-                    "File \"{}\" is password-protected",
-                    short_name(&file.original_name, 40)
-                ),
-                hint: Some("Enter the password to get the link.".to_owned()),
-                input: Some(String::new()),
-                action: PromptAction::PasswordForPresigned { file_id: file.id },
-            }));
-        } else {
-            self.spawn_presigned(file.id, None);
-        }
-    }
-
-    fn spawn_presigned(&mut self, file_id: String, password: Option<String>) {
-        self.notify(
-            NotificationKind::Info,
-            "requesting presigned link...".to_owned(),
-        );
-        tasks::presigned(self.tx.clone(), self.client.clone(), file_id, password);
-    }
-
     fn request_download(&mut self) {
         if self.download.is_some() {
             self.notify(
@@ -627,10 +582,6 @@ impl App {
             PromptAction::PasswordForDelete { file_id } => {
                 let password = prompt.input.take().filter(|value| !value.is_empty());
                 self.spawn_delete(file_id, password);
-            }
-            PromptAction::PasswordForPresigned { file_id } => {
-                let password = prompt.input.take().filter(|value| !value.is_empty());
-                self.spawn_presigned(file_id, password);
             }
             PromptAction::PasswordForDownload {
                 file_id,
