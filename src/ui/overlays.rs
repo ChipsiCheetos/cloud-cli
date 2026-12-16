@@ -44,7 +44,7 @@ pub(super) fn draw_notifications(frame: &mut Frame, app: &App, area: Rect) {
             .padding(Padding::horizontal(1));
 
         frame.render_widget(
-            Paragraph::new(item.text.clone())
+            Paragraph::new(item.text.as_str())
                 .wrap(Wrap { trim: true })
                 .style(Style::new().fg(theme::FG).bg(theme::BG_DARK))
                 .block(block),

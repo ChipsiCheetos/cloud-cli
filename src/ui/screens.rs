@@ -5,9 +5,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Cell, Clear, Gauge, Padding, Paragraph, Row, Table};
 
 use super::ViewState;
-use super::components::{
-    downloads, format_size, format_volume, masked, percent, popup, render_field, short_date,
-};
+use super::components::{downloads, format_size, masked, percent, popup, render_field, short_date};
 use super::theme;
 use crate::app::{App, LoginField};
 
@@ -90,7 +88,7 @@ pub(super) fn draw_file_list(frame: &mut Frame, app: &App, view: &mut ViewState,
             .map(|file| {
                 Row::new(vec![
                     Cell::from(file.original_name.clone()),
-                    Cell::from(format_size(file.size_bytes)),
+                    Cell::from(format_size(file.size_bytes.max(0) as u64)),
                     Cell::from(downloads(file)),
                     Cell::from(if file.is_password_protected {
                         "yes"
@@ -137,8 +135,8 @@ pub(super) fn draw_file_list(frame: &mut Frame, app: &App, view: &mut ViewState,
                 .percent(percent)
                 .label(format!(
                     "{percent}% · {} / {}",
-                    format_volume(download.downloaded),
-                    format_volume(total)
+                    format_size(download.downloaded),
+                    format_size(total)
                 ))
                 .gauge_style(Style::new().fg(theme::CYAN).bg(theme::BG_HIGHLIGHT)),
             gauge_area,

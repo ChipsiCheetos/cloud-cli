@@ -4,7 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Gauge, Padding, Paragraph};
 
-use super::components::{format_volume, masked, percent, popup, render_field};
+use super::components::{format_size, masked, percent, popup, render_field};
 use super::theme;
 use crate::app::{Prompt, UploadField, UploadForm};
 
@@ -65,8 +65,8 @@ pub(super) fn draw_upload(frame: &mut Frame, form: &UploadForm, area: Rect) {
                 .percent(percent)
                 .label(format!(
                     "uploading {percent}% · {} / {}",
-                    format_volume(form.sent),
-                    format_volume(form.total)
+                    format_size(form.sent),
+                    format_size(form.total)
                 ))
                 .gauge_style(Style::new().fg(theme::PURPLE).bg(theme::BG_HIGHLIGHT)),
             help_area,

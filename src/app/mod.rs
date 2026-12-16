@@ -135,16 +135,7 @@ impl App {
                             Some(previous.min(self.files.len() - 1))
                         };
                     }
-                    Err(err) if self.files.is_empty() && err.is_unauthorized() => {
-                        self.token = None;
-                        self.config.access_token = None;
-                        tasks::save_config(self.config.clone());
-                        self.screen = Screen::Login;
-                        self.notify(
-                            NotificationKind::Error,
-                            "session expired - sign in again".to_owned(),
-                        );
-                    }
+                    Err(err) if err.is_unauthorized() => self.expire_session(),
                     Err(err) => self.notify(
                         NotificationKind::Error,
                         format!("failed to load files: {err}"),
@@ -386,7 +377,7 @@ impl App {
     }
 
     fn start_upload(&mut self, form: &mut UploadForm) -> Result<(), String> {
-        let path = form.path.trim().trim_matches('"').trim().to_owned();
+        let path = normalize_path(&form.path);
         if path.is_empty() {
             return Err("file path is required".to_owned());
         }
@@ -577,21 +568,39 @@ impl App {
     }
 
     fn confirm_prompt(&mut self, mut prompt: Prompt) {
+        if prompt.input.as_deref() == Some("") {
+            self.notify(NotificationKind::Error, "enter the password".to_owned());
+            self.modal = Some(Modal::Prompt(prompt));
+            return;
+        }
+
         match prompt.action {
             PromptAction::ConfirmDelete { file_id } => self.spawn_delete(file_id, None),
             PromptAction::PasswordForDelete { file_id } => {
-                let password = prompt.input.take().filter(|value| !value.is_empty());
-                self.spawn_delete(file_id, password);
+                self.spawn_delete(file_id, prompt.input.take());
             }
             PromptAction::PasswordForDownload {
                 file_id,
                 file_name,
                 size_bytes,
             } => {
-                let password = prompt.input.take().filter(|value| !value.is_empty());
-                self.start_download(file_id, file_name, size_bytes, password);
+                self.start_download(file_id, file_name, size_bytes, prompt.input.take());
             }
         }
+    }
+
+    fn expire_session(&mut self) {
+        self.token = None;
+        self.config.access_token = None;
+        tasks::save_config(self.config.clone());
+        self.files.clear();
+        self.selected = None;
+        self.modal = None;
+        self.screen = Screen::Login;
+        self.notify(
+            NotificationKind::Error,
+            "session expired - sign in again".to_owned(),
+        );
     }
 
     fn spawn_delete(&mut self, file_id: String, password: Option<String>) {
@@ -659,6 +668,11 @@ fn single_line(text: &str) -> String {
     text.trim().replace(['\r', '\n'], " ")
 }
 
+/// Проводник Windows («Копировать как путь») заворачивает путь в кавычки.
+fn normalize_path(raw: &str) -> String {
+    raw.trim().trim_matches('"').trim().to_owned()
+}
+
 /// Обрезает имя файла для заголовка модалки, чтобы тот не переносился.
 fn short_name(name: &str, max_chars: usize) -> String {
     let mut chars = name.chars();
@@ -667,5 +681,492 @@ fn short_name(name: &str, max_chars: usize) -> String {
         format!("{short}…")
     } else {
         short
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use tokio::sync::mpsc;
+
+    use crate::api::{ApiClient, ApiError, FileResponse};
+    use crate::config::AppConfig;
+    use crate::input::Key;
+
+    use super::{
+        App, Download, LoginField, Modal, Msg, NotificationKind, Screen, UploadForm, normalize_path,
+    };
+
+    fn test_app() -> App {
+        let (tx, _rx) = mpsc::channel(8);
+        let client = ApiClient::new("http://127.0.0.1:8000").unwrap();
+        let config = AppConfig {
+            access_token: Some("token".to_owned()),
+            ..AppConfig::default()
+        };
+        App::new(tx, client, config)
+    }
+
+    fn sample_file(id: &str, protected: bool) -> FileResponse {
+        FileResponse {
+            id: id.to_owned(),
+            original_name: format!("{id}.pdf"),
+            checksum: String::new(),
+            size_bytes: 1_500,
+            mime_type: "application/pdf".to_owned(),
+            expires_at: None,
+            created_at: "2026-12-11T15:00:00Z".to_owned(),
+            max_downloads: None,
+            download_count: 0,
+            is_password_protected: protected,
+            owner_id: "owner".to_owned(),
+        }
+    }
+
+    fn last_notification(app: &App) -> (NotificationKind, &str) {
+        let item = &app.notifications.items()[0];
+        (item.kind, item.text.as_str())
+    }
+
+    #[test]
+    fn normalize_path_strips_outer_quotes_and_spaces() {
+        assert_eq!(normalize_path("  \"C:\\tmp\\a.bin\"  "), "C:\\tmp\\a.bin");
+        assert_eq!(
+            normalize_path(" D:\\plain path\\b.bin "),
+            "D:\\plain path\\b.bin"
+        );
+        assert_eq!(normalize_path("  \"\"  "), "");
+    }
+
+    #[test]
+    fn empty_password_keeps_prompt_open() {
+        for hotkey in [Key::Char('d'), Key::Char('s')] {
+            let mut app = test_app();
+            app.files = vec![sample_file("f1", true)];
+            app.selected = Some(0);
+
+            app.update(Msg::Key(hotkey));
+            assert!(matches!(app.modal, Some(Modal::Prompt(_))));
+
+            app.update(Msg::Key(Key::Enter));
+            assert!(matches!(app.modal, Some(Modal::Prompt(_))));
+            assert!(app.download.is_none());
+            assert_eq!(
+                last_notification(&app),
+                (NotificationKind::Error, "enter the password")
+            );
+        }
+    }
+
+    #[test]
+    fn password_prompt_keeps_n_and_y_as_characters_and_esc_closes() {
+        let mut app = test_app();
+        app.files = vec![sample_file("f1", true)];
+        app.selected = Some(0);
+
+        app.update(Msg::Key(Key::Char('d')));
+        app.update(Msg::Key(Key::Char('n')));
+        app.update(Msg::Key(Key::Char('y')));
+        let Some(Modal::Prompt(prompt)) = &app.modal else {
+            panic!("password prompt should stay open");
+        };
+        assert_eq!(prompt.input.as_deref(), Some("ny"));
+
+        app.update(Msg::Key(Key::Backspace));
+        let Some(Modal::Prompt(prompt)) = &app.modal else {
+            panic!("password prompt should stay open");
+        };
+        assert_eq!(prompt.input.as_deref(), Some("n"));
+
+        app.update(Msg::Key(Key::Esc));
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn submitted_password_reaches_delete_action() {
+        let mut app = test_app();
+        // Без токена spawn_delete не запускает сетевую задачу.
+        app.token = None;
+        app.files = vec![sample_file("f1", true)];
+        app.selected = Some(0);
+
+        app.update(Msg::Key(Key::Char('d')));
+        for ch in "s3cret".chars() {
+            app.update(Msg::Key(Key::Char(ch)));
+        }
+        app.update(Msg::Key(Key::Enter));
+
+        assert!(app.modal.is_none());
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Error, "no token - sign in again")
+        );
+    }
+
+    #[test]
+    fn confirm_prompt_n_and_esc_cancel_and_y_confirms() {
+        let mut app = test_app();
+        app.files = vec![sample_file("f1", false)];
+        app.selected = Some(0);
+
+        app.update(Msg::Key(Key::Char('d')));
+        assert!(matches!(app.modal, Some(Modal::Prompt(_))));
+        app.update(Msg::Key(Key::Char('n')));
+        assert!(app.modal.is_none());
+
+        app.update(Msg::Key(Key::Char('d')));
+        app.update(Msg::Key(Key::Esc));
+        assert!(app.modal.is_none());
+
+        app.token = None;
+        app.update(Msg::Key(Key::Char('d')));
+        app.update(Msg::Key(Key::Char('y')));
+        assert!(app.modal.is_none());
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Error, "no token - sign in again")
+        );
+    }
+
+    #[test]
+    fn login_fields_cycle_and_empty_submit_is_rejected() {
+        let (tx, _rx) = mpsc::channel(4);
+        let client = ApiClient::new("http://127.0.0.1:8000").unwrap();
+        let mut app = App::new(tx, client, AppConfig::default());
+
+        assert_eq!(app.screen, Screen::Login);
+        app.update(Msg::Key(Key::Tab));
+        assert_eq!(app.login_focus, LoginField::Password);
+        app.update(Msg::Key(Key::Down));
+        assert_eq!(app.login_focus, LoginField::Email);
+        app.update(Msg::Key(Key::BackTab));
+        assert_eq!(app.login_focus, LoginField::Password);
+        app.update(Msg::Key(Key::Up));
+        assert_eq!(app.login_focus, LoginField::Email);
+
+        app.update(Msg::Key(Key::Enter));
+        assert!(!app.login_busy);
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Error, "enter email and password")
+        );
+    }
+
+    #[test]
+    fn failed_login_clears_busy_and_notifies() {
+        let mut app = test_app();
+        app.login_busy = true;
+
+        app.update(Msg::LoginDone {
+            token: Err(ApiError::Unauthorized("bad".to_owned())),
+            save_error: None,
+        });
+
+        assert!(!app.login_busy);
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Error, "sign-in failed: unauthorized: bad")
+        );
+    }
+
+    #[test]
+    fn files_loaded_updates_list_and_clamps_selection() {
+        let mut app = test_app();
+        app.files_loading = true;
+        app.selected = Some(7);
+
+        app.update(Msg::FilesLoaded(Ok(vec![
+            sample_file("a", false),
+            sample_file("b", false),
+        ])));
+
+        assert!(!app.files_loading);
+        assert_eq!(app.files.len(), 2);
+        assert_eq!(app.selected, Some(1));
+
+        app.update(Msg::FilesLoaded(Ok(Vec::new())));
+        assert!(app.selected.is_none());
+    }
+
+    #[test]
+    fn unauthorized_files_loaded_expires_session_even_with_files() {
+        for existing in [Vec::<FileResponse>::new(), vec![sample_file("a", false)]] {
+            let mut app = test_app();
+            app.files = existing;
+            app.selected = if app.files.is_empty() { None } else { Some(0) };
+            app.modal = Some(Modal::Upload(UploadForm::default()));
+            app.files_loading = true;
+
+            app.update(Msg::FilesLoaded(Err(ApiError::Unauthorized(
+                "expired".to_owned(),
+            ))));
+
+            assert_eq!(app.screen, Screen::Login);
+            assert!(app.token.is_none());
+            assert!(app.config.access_token.is_none());
+            assert!(app.files.is_empty());
+            assert!(app.selected.is_none());
+            assert!(app.modal.is_none());
+            assert!(!app.files_loading);
+            assert_eq!(
+                last_notification(&app),
+                (NotificationKind::Error, "session expired - sign in again")
+            );
+        }
+    }
+
+    #[test]
+    fn other_load_error_keeps_session_and_files() {
+        let mut app = test_app();
+        app.files = vec![sample_file("a", false)];
+        app.selected = Some(0);
+
+        app.update(Msg::FilesLoaded(Err(ApiError::Network(
+            "offline".to_owned(),
+        ))));
+
+        assert_eq!(app.screen, Screen::FileList);
+        assert!(app.token.is_some());
+        assert_eq!(app.files.len(), 1);
+        assert_eq!(
+            last_notification(&app),
+            (
+                NotificationKind::Error,
+                "failed to load files: network error: offline"
+            )
+        );
+    }
+
+    #[test]
+    fn download_progress_and_finish_update_state() {
+        let mut app = test_app();
+        app.download = Some(Download {
+            name: "a.pdf".to_owned(),
+            downloaded: 0,
+            total: Some(100),
+        });
+
+        app.update(Msg::DownloadProgress {
+            downloaded: 40,
+            total: Some(100),
+        });
+        let download = app.download.as_ref().unwrap();
+        assert_eq!((download.downloaded, download.total), (40, Some(100)));
+
+        app.update(Msg::DownloadProgress {
+            downloaded: 50,
+            total: None,
+        });
+        let download = app.download.as_ref().unwrap();
+        assert_eq!((download.downloaded, download.total), (50, Some(100)));
+
+        app.update(Msg::DownloadDone(Err(ApiError::Network("lost".to_owned()))));
+        assert!(app.download.is_none());
+        assert_eq!(
+            last_notification(&app),
+            (
+                NotificationKind::Error,
+                "download failed: network error: lost"
+            )
+        );
+
+        app.download = Some(Download {
+            name: "a.pdf".to_owned(),
+            downloaded: 100,
+            total: Some(100),
+        });
+        app.update(Msg::DownloadDone(Ok((
+            "a.pdf".to_owned(),
+            PathBuf::from("C:\\Downloads\\a.pdf"),
+        ))));
+        assert!(app.download.is_none());
+        assert_eq!(last_notification(&app).0, NotificationKind::Success);
+    }
+
+    #[test]
+    fn upload_progress_only_applies_while_busy() {
+        let mut app = test_app();
+        app.modal = Some(Modal::Upload(UploadForm {
+            busy: true,
+            ..UploadForm::default()
+        }));
+
+        app.update(Msg::UploadProgress {
+            sent: 10,
+            total: 100,
+        });
+        let Some(Modal::Upload(form)) = &app.modal else {
+            panic!("upload modal should stay open");
+        };
+        assert_eq!((form.sent, form.total), (10, 100));
+
+        let Some(Modal::Upload(form)) = &mut app.modal else {
+            panic!("upload modal should stay open");
+        };
+        form.busy = false;
+        app.update(Msg::UploadProgress {
+            sent: 50,
+            total: 100,
+        });
+        let Some(Modal::Upload(form)) = &app.modal else {
+            panic!("upload modal should stay open");
+        };
+        assert_eq!((form.sent, form.total), (10, 100));
+
+        let Some(Modal::Upload(form)) = &mut app.modal else {
+            panic!("upload modal should stay open");
+        };
+        form.busy = true;
+        app.update(Msg::UploadDone(Err(ApiError::Network("boom".to_owned()))));
+        let Some(Modal::Upload(form)) = &app.modal else {
+            panic!("upload modal should stay open");
+        };
+        assert!(!form.busy);
+        assert_eq!(
+            last_notification(&app),
+            (
+                NotificationKind::Error,
+                "upload failed: network error: boom"
+            )
+        );
+    }
+
+    #[test]
+    fn upload_form_validation_rejects_bad_input() {
+        let mut app = test_app();
+        let mut form = UploadForm::default();
+
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "file path is required"
+        );
+        form.path = "  \"\"  ".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "file path is required"
+        );
+
+        form.path = "D:\\data\\file.bin".to_owned();
+        form.ttl = "0".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "TTL must be greater than 0"
+        );
+        form.ttl = "ten".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "TTL must be a whole number of seconds"
+        );
+        form.ttl.clear();
+
+        form.max_downloads = "0".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "max downloads must be greater than 0"
+        );
+        form.max_downloads = "-3".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "max downloads must be greater than 0"
+        );
+        form.max_downloads = "many".to_owned();
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "max downloads must be a whole number"
+        );
+        form.max_downloads.clear();
+
+        app.token = None;
+        assert_eq!(
+            app.start_upload(&mut form).unwrap_err(),
+            "no token - sign in again"
+        );
+        assert!(!form.busy);
+    }
+
+    #[test]
+    fn upload_modal_keeps_open_when_submit_fails() {
+        let mut app = test_app();
+
+        app.update(Msg::Key(Key::Char('u')));
+        app.update(Msg::Key(Key::Enter));
+
+        assert!(matches!(app.modal, Some(Modal::Upload(_))));
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Error, "file path is required")
+        );
+    }
+
+    #[test]
+    fn list_keys_navigate_quit_and_open_upload() {
+        let mut app = test_app();
+        app.files = vec![
+            sample_file("a", false),
+            sample_file("b", false),
+            sample_file("c", false),
+        ];
+        app.selected = Some(0);
+
+        app.update(Msg::Key(Key::Char('j')));
+        assert_eq!(app.selected, Some(1));
+        app.update(Msg::Key(Key::Down));
+        assert_eq!(app.selected, Some(2));
+        app.update(Msg::Key(Key::Char('j')));
+        assert_eq!(app.selected, Some(0));
+        app.update(Msg::Key(Key::Char('k')));
+        assert_eq!(app.selected, Some(2));
+        app.update(Msg::Key(Key::Up));
+        assert_eq!(app.selected, Some(1));
+
+        app.update(Msg::Key(Key::Char('u')));
+        assert!(matches!(app.modal, Some(Modal::Upload(_))));
+        app.update(Msg::Key(Key::Esc));
+        assert!(app.modal.is_none());
+
+        app.update(Msg::Key(Key::Char('q')));
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn download_hotkey_reports_busy_or_missing_selection() {
+        let mut app = test_app();
+
+        app.update(Msg::Key(Key::Char('s')));
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Info, "no file selected")
+        );
+
+        app.files = vec![sample_file("a", false)];
+        app.selected = Some(0);
+        app.download = Some(Download {
+            name: "a.pdf".to_owned(),
+            downloaded: 0,
+            total: None,
+        });
+        app.update(Msg::Key(Key::Char('s')));
+        assert_eq!(
+            last_notification(&app),
+            (NotificationKind::Info, "a download is already in progress")
+        );
+    }
+
+    #[test]
+    fn delete_error_notifies() {
+        let mut app = test_app();
+
+        app.update(Msg::DeleteDone(Err(ApiError::Forbidden(
+            "not yours".to_owned(),
+        ))));
+
+        assert_eq!(
+            last_notification(&app),
+            (
+                NotificationKind::Error,
+                "delete failed: forbidden: not yours"
+            )
+        );
     }
 }

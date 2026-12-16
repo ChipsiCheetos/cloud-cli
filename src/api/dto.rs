@@ -8,7 +8,7 @@ pub struct TokenResponse {
 }
 
 /// Пользователь (`UserResponseSchema`); профиль клиент пока не показывает.
-#[allow(dead_code)]
+#[allow(dead_code)] // понадобится, когда появится экран профиля (GET /users/me)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserResponse {
     pub id: String,

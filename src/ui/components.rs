@@ -58,16 +58,10 @@ pub(super) fn percent(done: u64, total: u64) -> u16 {
     ((done.min(total) as u128 * 100) / total as u128) as u16
 }
 
-/// Объём в десятичных единицах для прогресс-баров.
-pub(super) fn format_volume(bytes: u64) -> String {
-    format_size(bytes.min(i64::MAX as u64) as i64)
-}
-
 /// Размер в десятичных единицах (1 KB = 1000 B), как в проводнике:
 /// байты без дроби, дальше один знак после запятой.
-pub(super) fn format_size(bytes: i64) -> String {
+pub(super) fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let bytes = bytes.max(0);
 
     if bytes < 1000 {
         return format!("{bytes} B");
@@ -153,7 +147,6 @@ mod tests {
         assert_eq!(format_size(1_500_000), "1.5 MB");
         assert_eq!(format_size(1_000_000_000), "1.0 GB");
         assert_eq!(format_size(999_999), "1.0 MB");
-        assert_eq!(format_size(-5), "0 B");
     }
 
     #[test]

@@ -38,6 +38,11 @@ pub(super) fn login(
     });
 }
 
+// В unit-тестах не трогаем реальный конфиг пользователя.
+#[cfg(test)]
+pub(super) fn save_config(_config: AppConfig) {}
+
+#[cfg(not(test))]
 pub(super) fn save_config(config: AppConfig) {
     tokio::spawn(async move {
         let _ = config.save();
@@ -184,6 +189,8 @@ fn candidate_name(base: &Path, counter: u64) -> PathBuf {
     }
 }
 
+/// Ищет свободное имя перед скачиванием. Гонку с другим процессом не исключает,
+/// но в приложении одновременно идёт только одно скачивание (`App::download`).
 async fn unique_destination(dir: &Path, file_name: &str) -> Result<PathBuf, ApiError> {
     let base = safe_file_name(file_name);
     let mut counter = 0u64;
