@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 
 use cloud_cli::{api, config, smoke, tui};
