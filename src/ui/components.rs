@@ -50,6 +50,19 @@ pub(super) fn downloads(file: &FileResponse) -> String {
     }
 }
 
+/// Процент выполнения для `Gauge`: 0 при неизвестном `total`, не больше 100.
+pub(super) fn percent(done: u64, total: u64) -> u16 {
+    if total == 0 {
+        return 0;
+    }
+    ((done.min(total) as u128 * 100) / total as u128) as u16
+}
+
+/// Объём в десятичных единицах для прогресс-баров.
+pub(super) fn format_volume(bytes: u64) -> String {
+    format_size(bytes.min(i64::MAX as u64) as i64)
+}
+
 /// Размер в десятичных единицах (1 KB = 1000 B), как в проводнике:
 /// байты без дроби, дальше один знак после запятой.
 pub(super) fn format_size(bytes: i64) -> String {
@@ -128,7 +141,7 @@ pub(super) fn short_date(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_size, wrapped_lines};
+    use super::{format_size, percent, wrapped_lines};
 
     #[test]
     fn format_size_uses_decimal_units() {
@@ -150,5 +163,14 @@ mod tests {
         assert_eq!(wrapped_lines("one\ntwo", 20), 2);
         assert_eq!(wrapped_lines("aaaa bbbb cccc", 9), 2);
         assert_eq!(wrapped_lines("abcdefghijkl", 5), 3);
+    }
+
+    #[test]
+    fn percent_is_clamped_and_handles_unknown_total() {
+        assert_eq!(percent(0, 0), 0);
+        assert_eq!(percent(0, 10), 0);
+        assert_eq!(percent(1, 3), 33);
+        assert_eq!(percent(5, 5), 100);
+        assert_eq!(percent(10, 5), 100);
     }
 }

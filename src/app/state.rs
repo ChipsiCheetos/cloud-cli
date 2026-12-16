@@ -62,6 +62,10 @@ pub struct UploadForm {
     pub focus: UploadField,
     /// Пока запрос в полёте, модалка не закрывается и не принимает ввод.
     pub busy: bool,
+    /// Сколько байт файла уже прочитано и передано в HTTP-стек.
+    pub sent: u64,
+    /// Размер файла; 0, пока задача не прочитала метаданные.
+    pub total: u64,
 }
 
 impl Default for UploadForm {
@@ -73,8 +77,17 @@ impl Default for UploadForm {
             max_downloads: String::new(),
             focus: UploadField::Path,
             busy: false,
+            sent: 0,
+            total: 0,
         }
     }
+}
+
+/// Активное скачивание: имя, прогресс и известный общий размер.
+pub struct Download {
+    pub name: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
 }
 
 pub struct Prompt {
@@ -87,9 +100,20 @@ pub struct Prompt {
 }
 
 pub enum PromptAction {
-    ConfirmDelete { file_id: String },
-    PasswordForDelete { file_id: String },
-    PasswordForPresigned { file_id: String },
+    ConfirmDelete {
+        file_id: String,
+    },
+    PasswordForDelete {
+        file_id: String,
+    },
+    PasswordForPresigned {
+        file_id: String,
+    },
+    PasswordForDownload {
+        file_id: String,
+        file_name: String,
+        size_bytes: i64,
+    },
 }
 
 /// Открытое модальное окно: одновременно может быть только одно.

@@ -2,9 +2,9 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Clear, Gauge, Padding, Paragraph};
 
-use super::components::{masked, popup, render_field};
+use super::components::{format_volume, masked, percent, popup, render_field};
 use super::theme;
 use crate::app::{Prompt, UploadField, UploadForm};
 
@@ -58,16 +58,26 @@ pub(super) fn draw_upload(frame: &mut Frame, form: &UploadForm, area: Rect) {
         form.focus == UploadField::MaxDownloads,
     );
 
-    let help = if form.busy {
-        Line::from("uploading, please wait...")
-            .style(Style::new().fg(theme::YELLOW))
-            .alignment(Alignment::Center)
+    if form.busy {
+        let percent = percent(form.sent, form.total);
+        frame.render_widget(
+            Gauge::default()
+                .percent(percent)
+                .label(format!(
+                    "uploading {percent}% · {} / {}",
+                    format_volume(form.sent),
+                    format_volume(form.total)
+                ))
+                .gauge_style(Style::new().fg(theme::PURPLE).bg(theme::BG_HIGHLIGHT)),
+            help_area,
+        );
     } else {
-        Line::from("Tab/Shift+Tab/↑↓ field · Enter submit · Esc cancel · Ctrl+V paste")
-            .style(Style::new().fg(theme::COMMENT))
-            .alignment(Alignment::Center)
-    };
-    frame.render_widget(Paragraph::new(help), help_area);
+        let help =
+            Paragraph::new("Tab/Shift+Tab/↑↓ field · Enter submit · Esc cancel · Ctrl+V paste")
+                .style(Style::new().fg(theme::COMMENT))
+                .alignment(Alignment::Center);
+        frame.render_widget(help, help_area);
+    }
 }
 
 pub(super) fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect) {

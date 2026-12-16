@@ -3,6 +3,8 @@ mod notifications;
 mod state;
 mod tasks;
 
+use std::path::PathBuf;
+
 use tokio::sync::mpsc;
 
 use crate::api::{ApiClient, ApiError, FileResponse};
@@ -11,7 +13,9 @@ use crate::input::Key;
 use keymap::{is_char, is_ctrl};
 
 pub use notifications::{Notification, NotificationKind, Notifications};
-pub use state::{LoginField, Modal, Prompt, PromptAction, Screen, UploadField, UploadForm};
+pub use state::{
+    Download, LoginField, Modal, Prompt, PromptAction, Screen, UploadField, UploadForm,
+};
 
 /// События одного канала: клавиши, тик и ответы фоновых задач.
 pub enum Msg {
@@ -22,7 +26,16 @@ pub enum Msg {
         save_error: Option<String>,
     },
     FilesLoaded(Result<Vec<FileResponse>, ApiError>),
+    UploadProgress {
+        sent: u64,
+        total: u64,
+    },
     UploadDone(Result<FileResponse, ApiError>),
+    DownloadProgress {
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    DownloadDone(Result<(String, PathBuf), ApiError>),
     DeleteDone(Result<(String, String), ApiError>),
     PresignedReady(Result<(String, String), ApiError>),
 }
@@ -43,6 +56,7 @@ pub struct App {
     pub login_focus: LoginField,
     pub login_busy: bool,
     pub modal: Option<Modal>,
+    pub download: Option<Download>,
     pub notifications: Notifications,
 }
 
@@ -72,6 +86,7 @@ impl App {
             login_focus: LoginField::Email,
             login_busy: false,
             modal: None,
+            download: None,
             notifications: Notifications::default(),
         }
     }
@@ -137,6 +152,14 @@ impl App {
                     ),
                 }
             }
+            Msg::UploadProgress { sent, total } => {
+                if let Some(Modal::Upload(form)) = &mut self.modal
+                    && form.busy
+                {
+                    form.sent = sent;
+                    form.total = total;
+                }
+            }
             Msg::UploadDone(result) => {
                 if let Some(Modal::Upload(form)) = &mut self.modal {
                     form.busy = false;
@@ -152,6 +175,26 @@ impl App {
                     }
                     Err(err) => {
                         self.notify(NotificationKind::Error, format!("upload failed: {err}"))
+                    }
+                }
+            }
+            Msg::DownloadProgress { downloaded, total } => {
+                if let Some(download) = &mut self.download {
+                    download.downloaded = downloaded;
+                    if total.is_some() {
+                        download.total = total;
+                    }
+                }
+            }
+            Msg::DownloadDone(result) => {
+                self.download = None;
+                match result {
+                    Ok((name, path)) => self.notify(
+                        NotificationKind::Success,
+                        format!("downloaded \"{name}\" to {}", path.display()),
+                    ),
+                    Err(err) => {
+                        self.notify(NotificationKind::Error, format!("download failed: {err}"))
                     }
                 }
             }
@@ -274,6 +317,8 @@ impl App {
             self.copy_api_link();
         } else if is_char(key, 'p', 'з') {
             self.request_presigned();
+        } else if is_char(key, 's', 'ы') {
+            self.request_download();
         } else if is_char(key, 'd', 'в') {
             self.request_delete();
         } else if is_char(key, 'r', 'к') {
@@ -391,6 +436,8 @@ impl App {
         };
 
         form.busy = true;
+        form.sent = 0;
+        form.total = 0;
         self.notify(NotificationKind::Info, "uploading file...".to_owned());
         tasks::upload(
             self.tx.clone(),
@@ -449,6 +496,68 @@ impl App {
             "requesting presigned link...".to_owned(),
         );
         tasks::presigned(self.tx.clone(), self.client.clone(), file_id, password);
+    }
+
+    fn request_download(&mut self) {
+        if self.download.is_some() {
+            self.notify(
+                NotificationKind::Info,
+                "a download is already in progress".to_owned(),
+            );
+            return;
+        }
+
+        let Some(file) = self.selected_file().cloned() else {
+            self.notify(NotificationKind::Info, "no file selected".to_owned());
+            return;
+        };
+
+        if file.is_password_protected {
+            self.modal = Some(Modal::Prompt(Prompt {
+                title: format!(
+                    "File \"{}\" is password-protected",
+                    short_name(&file.original_name, 40)
+                ),
+                hint: Some("Enter the password to download the file.".to_owned()),
+                input: Some(String::new()),
+                action: PromptAction::PasswordForDownload {
+                    file_id: file.id,
+                    file_name: file.original_name,
+                    size_bytes: file.size_bytes,
+                },
+            }));
+        } else {
+            self.start_download(file.id, file.original_name, file.size_bytes, None);
+        }
+    }
+
+    fn start_download(
+        &mut self,
+        file_id: String,
+        file_name: String,
+        size_bytes: i64,
+        password: Option<String>,
+    ) {
+        if self.download.is_some() {
+            self.notify(
+                NotificationKind::Info,
+                "a download is already in progress".to_owned(),
+            );
+            return;
+        }
+
+        self.download = Some(Download {
+            name: file_name.clone(),
+            downloaded: 0,
+            total: Some(size_bytes.max(0) as u64),
+        });
+        tasks::download(
+            self.tx.clone(),
+            self.client.clone(),
+            file_id,
+            file_name,
+            password,
+        );
     }
 
     fn request_delete(&mut self) {
@@ -522,6 +631,14 @@ impl App {
             PromptAction::PasswordForPresigned { file_id } => {
                 let password = prompt.input.take().filter(|value| !value.is_empty());
                 self.spawn_presigned(file_id, password);
+            }
+            PromptAction::PasswordForDownload {
+                file_id,
+                file_name,
+                size_bytes,
+            } => {
+                let password = prompt.input.take().filter(|value| !value.is_empty());
+                self.start_download(file_id, file_name, size_bytes, password);
             }
         }
     }

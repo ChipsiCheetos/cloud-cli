@@ -3,10 +3,12 @@ mod error;
 
 use std::path::Path;
 
-use reqwest::header::LOCATION;
+use futures_util::StreamExt;
+use reqwest::header::{CONTENT_LENGTH, LOCATION};
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
 use serde::de::DeserializeOwned;
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
 pub use dto::{FileResponse, StatusResponse, TokenResponse, UserResponse};
@@ -120,6 +122,7 @@ impl ApiClient {
         password: Option<&str>,
         max_downloads: Option<i32>,
         ttl_seconds: Option<u64>,
+        mut on_progress: impl FnMut(u64, u64) + Send + 'static,
     ) -> Result<FileResponse, ApiError> {
         let url = self.url("/files/");
 
@@ -136,6 +139,7 @@ impl ApiClient {
                 ))
             })?
             .len();
+        on_progress(0, size);
 
         let file_name = path
             .file_name()
@@ -146,7 +150,13 @@ impl ApiClient {
             .first_or_octet_stream()
             .to_string();
 
-        let stream = ReaderStream::new(file);
+        let mut sent = 0u64;
+        let stream = ReaderStream::new(file).map(move |chunk| {
+            let chunk = chunk?;
+            sent += chunk.len() as u64;
+            on_progress(sent, size);
+            Ok::<_, std::io::Error>(chunk)
+        });
         let part = Part::stream_with_length(reqwest::Body::wrap_stream(stream), size)
             .file_name(file_name)
             .mime_str(&mime)
@@ -216,6 +226,62 @@ impl ApiClient {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
             .ok_or_else(|| ApiError::Parse(format!("no Location header in the {status} response")))
+    }
+
+    /// Скачивает файл по presigned-ссылке в `dest` потоком.
+    /// `on_progress(получено, всего)` вызывается после каждого записанного чанка;
+    /// `всего` берётся из `Content-Length`, если сервер его прислал.
+    pub async fn download_file(
+        &self,
+        file_id: &str,
+        password: Option<&str>,
+        dest: &Path,
+        mut on_progress: impl FnMut(u64, Option<u64>) + Send,
+    ) -> Result<u64, ApiError> {
+        let url = self.download_url(file_id, password).await?;
+
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|err| ApiError::Network(format!("failed to request download: {err}")))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.map_err(|err| {
+                ApiError::Network(format!("failed to read the server response body: {err}"))
+            })?;
+            return Err(ApiError::from_status(status, &body));
+        }
+
+        let total = resp
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+
+        let mut file = tokio::fs::File::create(dest)
+            .await
+            .map_err(|err| ApiError::Io(format!("failed to create {}: {err}", dest.display())))?;
+
+        let mut stream = resp.bytes_stream();
+        let mut downloaded = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk =
+                chunk.map_err(|err| ApiError::Network(format!("download interrupted: {err}")))?;
+            file.write_all(&chunk).await.map_err(|err| {
+                ApiError::Io(format!("failed to write {}: {err}", dest.display()))
+            })?;
+            downloaded += chunk.len() as u64;
+            on_progress(downloaded, total);
+        }
+
+        file.flush()
+            .await
+            .map_err(|err| ApiError::Io(format!("failed to save {}: {err}", dest.display())))?;
+
+        Ok(downloaded)
     }
 
     /// `DELETE /files/{id}` — удаление своего файла.

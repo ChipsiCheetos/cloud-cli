@@ -74,6 +74,7 @@ pub async fn run() -> Result<()> {
                 file_password.as_deref(),
                 max_downloads,
                 ttl_seconds,
+                |_, _| {},
             )
             .await?;
         println!(
