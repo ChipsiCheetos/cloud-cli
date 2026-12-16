@@ -21,13 +21,51 @@ TUI client for personal cloud storage on `s3-cloud` — upload, download and man
 
 ## Требования
 
-- Rust **1.88+** (столько требует `ratatui 0.30`; edition 2024).
+- Rust **1.88+** — для установки/сборки из исходников; готовому бинарнику Rust не нужен.
 - Запущенный бэкенд `s3-cloud` (по умолчанию `http://127.0.0.1:8000`).
+
+## Установка
+
+Из crates.io:
+
+```powershell
+cargo install cloud-cli
+```
+
+Из локального клона:
+
+```powershell
+cargo install --path .
+```
+
+Из репозитория по тегу:
+
+```powershell
+cargo install --git https://github.com/ChipsiCheetos/cloud-cli --tag v1.0.0
+```
+
+`cargo install` кладёт `cloud-cli.exe` в `%USERPROFILE%\.cargo\bin` (обычно эта папка уже в `PATH`). После установки команда `cloud-cli` доступна из любого терминала. Обновление — повторить установку с `--force` (для git) или поставить новую версию с crates.io.
+
+Проверить установку:
+
+```powershell
+cloud-cli --version
+cloud-cli --help
+```
 
 ## Запуск
 
 ```powershell
+cloud-cli
+```
+
+`cloud-cli --help` печатает краткую справку, `cloud-cli --version` — версию.
+
+Во время разработки:
+
+```powershell
 cargo run
+cargo run -- --version
 ```
 
 Release-сборка:
@@ -143,3 +181,10 @@ cargo build --release
 - `src/input.rs` — перевод `crossterm::KeyEvent` в собственный `Key`.
 - `src/tui.rs` — цикл событий (`EventStream` + `tokio::select!`), synchronized output.
 - `src/smoke.rs` — smoke-тест сетевого слоя.
+
+## Лицензия
+
+Проект лицензируется на условиях **MIT OR Apache-2.0** (на выбор):
+
+- [LICENSE-MIT](LICENSE-MIT)
+- [LICENSE-APACHE](LICENSE-APACHE)

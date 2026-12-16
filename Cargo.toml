@@ -4,8 +4,12 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "TUI client for personal cloud storage on s3-cloud"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ChipsiCheetos/cloud-cli"
+homepage = "https://github.com/ChipsiCheetos/cloud-cli"
 readme = "README.md"
-publish = false
+keywords = ["tui", "cli", "cloud", "storage"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1.0.105"
