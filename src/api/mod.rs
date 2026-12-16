@@ -1,8 +1,8 @@
 mod dto;
+mod error;
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
 use reqwest::header::LOCATION;
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
@@ -10,23 +10,26 @@ use serde::de::DeserializeOwned;
 use tokio_util::io::ReaderStream;
 
 pub use dto::{FileResponse, StatusResponse, TokenResponse, UserResponse};
+pub use error::ApiError;
 
 /// Читает тело ответа и разбирает его как JSON.
 /// Статус проверяем сами: `error_for_status()` выбрасывает тело, а FastAPI
 /// кладёт причину ошибки в `{"detail": "..."}`.
-async fn parse_json<T: DeserializeOwned>(resp: reqwest::Response, what: &str) -> Result<T> {
+async fn parse_json<T: DeserializeOwned>(
+    resp: reqwest::Response,
+    what: &str,
+) -> Result<T, ApiError> {
     let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .context("failed to read the server response body")?;
+    let body = resp.text().await.map_err(|err| {
+        ApiError::Network(format!("failed to read the server response body: {err}"))
+    })?;
 
     if !status.is_success() {
-        bail!("{what}: server returned {status}: {body}");
+        return Err(ApiError::from_status(status, &body));
     }
 
     serde_json::from_str(&body)
-        .with_context(|| format!("unexpected response format ({what}): {body}"))
+        .map_err(|err| ApiError::Parse(format!("unexpected {what} response: {err}")))
 }
 
 /// Асинхронный клиент API. `reqwest::Client` создаётся один раз
@@ -42,15 +45,19 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: impl Into<String>) -> Result<Self> {
+    pub fn new(base_url: impl Into<String>) -> Result<Self, ApiError> {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         let http = reqwest::Client::builder()
             .build()
-            .context("failed to create the reqwest HTTP client")?;
+            .map_err(|err| ApiError::Network(format!("failed to create the HTTP client: {err}")))?;
         let http_no_redirect = reqwest::Client::builder()
             .redirect(Policy::none())
             .build()
-            .context("failed to create the no-redirect reqwest HTTP client")?;
+            .map_err(|err| {
+                ApiError::Network(format!(
+                    "failed to create the no-redirect HTTP client: {err}"
+                ))
+            })?;
         Ok(Self {
             base_url,
             http,
@@ -74,7 +81,7 @@ impl ApiClient {
 
     /// `POST /users/login` — `application/x-www-form-urlencoded`
     /// (OAuth2PasswordRequestForm: `username` = email).
-    pub async fn login(&self, email: &str, password: &str) -> Result<TokenResponse> {
+    pub async fn login(&self, email: &str, password: &str) -> Result<TokenResponse, ApiError> {
         let url = self.url("/users/login");
 
         let resp = self
@@ -83,14 +90,14 @@ impl ApiClient {
             .form(&[("username", email), ("password", password)])
             .send()
             .await
-            .with_context(|| format!("failed to send request to {url}"))?;
+            .map_err(|err| ApiError::Network(format!("failed to send request to {url}: {err}")))?;
 
         parse_json(resp, "login").await
     }
 
     /// `GET /files/` — список файлов текущего пользователя.
     /// Слэш в конце обязателен: на `/files` FastAPI отвечает `307`.
-    pub async fn list_files(&self, token: &str) -> Result<Vec<FileResponse>> {
+    pub async fn list_files(&self, token: &str) -> Result<Vec<FileResponse>, ApiError> {
         let url = self.url("/files/");
 
         let resp = self
@@ -99,7 +106,7 @@ impl ApiClient {
             .bearer_auth(token)
             .send()
             .await
-            .with_context(|| format!("failed to send request to {url}"))?;
+            .map_err(|err| ApiError::Network(format!("failed to send request to {url}: {err}")))?;
 
         parse_json(resp, "file list").await
     }
@@ -113,22 +120,27 @@ impl ApiClient {
         password: Option<&str>,
         max_downloads: Option<i32>,
         ttl_seconds: Option<u64>,
-    ) -> Result<FileResponse> {
+    ) -> Result<FileResponse, ApiError> {
         let url = self.url("/files/");
 
         let file = tokio::fs::File::open(path)
             .await
-            .with_context(|| format!("failed to open {}", path.display()))?;
+            .map_err(|err| ApiError::Io(format!("failed to open {}: {err}", path.display())))?;
         let size = file
             .metadata()
             .await
-            .with_context(|| format!("failed to read the size of {}", path.display()))?
+            .map_err(|err| {
+                ApiError::Io(format!(
+                    "failed to read the size of {}: {err}",
+                    path.display()
+                ))
+            })?
             .len();
 
         let file_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .context("the path has no file name")?;
+            .ok_or_else(|| ApiError::Io("the path has no file name".to_owned()))?;
 
         let mime = mime_guess::from_path(path)
             .first_or_octet_stream()
@@ -138,7 +150,7 @@ impl ApiClient {
         let part = Part::stream_with_length(reqwest::Body::wrap_stream(stream), size)
             .file_name(file_name)
             .mime_str(&mime)
-            .with_context(|| format!("invalid MIME type {mime}"))?;
+            .map_err(|err| ApiError::Io(format!("invalid MIME type {mime}: {err}")))?;
 
         let mut form = Form::new().part("file", part);
         if let Some(password) = password {
@@ -158,14 +170,23 @@ impl ApiClient {
             .multipart(form)
             .send()
             .await
-            .with_context(|| format!("failed to upload {} to {url}", path.display()))?;
+            .map_err(|err| {
+                ApiError::Network(format!(
+                    "failed to upload {} to {url}: {err}",
+                    path.display()
+                ))
+            })?;
 
         parse_json(resp, "upload").await
     }
 
     /// `GET /files/{id}` — presigned-ссылка на скачивание.
     /// Для запароленного файла нужен `X-File-Password`.
-    pub async fn download_url(&self, file_id: &str, password: Option<&str>) -> Result<String> {
+    pub async fn download_url(
+        &self,
+        file_id: &str,
+        password: Option<&str>,
+    ) -> Result<String, ApiError> {
         let url = self.url(&format!("/files/{file_id}"));
 
         let mut req = self.http_no_redirect.get(&url);
@@ -176,22 +197,25 @@ impl ApiClient {
         let resp = req
             .send()
             .await
-            .with_context(|| format!("failed to send request to {url}"))?;
+            .map_err(|err| ApiError::Network(format!("failed to send request to {url}: {err}")))?;
 
         let status = resp.status();
         if !status.is_redirection() {
-            let body = resp
-                .text()
-                .await
-                .context("failed to read the server response body")?;
-            bail!("download: expected a redirect, server returned {status}: {body}");
+            let body = resp.text().await.map_err(|err| {
+                ApiError::Network(format!("failed to read the server response body: {err}"))
+            })?;
+            return Err(if status.is_client_error() || status.is_server_error() {
+                ApiError::from_status(status, &body)
+            } else {
+                ApiError::Parse(format!("expected a redirect, server returned {status}"))
+            });
         }
 
         resp.headers()
             .get(LOCATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
-            .with_context(|| format!("no Location header in the {status} response"))
+            .ok_or_else(|| ApiError::Parse(format!("no Location header in the {status} response")))
     }
 
     /// `DELETE /files/{id}` — удаление своего файла.
@@ -201,7 +225,7 @@ impl ApiClient {
         token: &str,
         file_id: &str,
         password: Option<&str>,
-    ) -> Result<StatusResponse> {
+    ) -> Result<StatusResponse, ApiError> {
         let url = self.url(&format!("/files/{file_id}"));
 
         let mut req = self.http.delete(&url).bearer_auth(token);
@@ -212,7 +236,7 @@ impl ApiClient {
         let resp = req
             .send()
             .await
-            .with_context(|| format!("failed to send DELETE to {url}"))?;
+            .map_err(|err| ApiError::Network(format!("failed to send DELETE to {url}: {err}")))?;
 
         parse_json(resp, "delete").await
     }

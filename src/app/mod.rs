@@ -5,7 +5,7 @@ mod tasks;
 
 use tokio::sync::mpsc;
 
-use crate::api::{ApiClient, FileResponse};
+use crate::api::{ApiClient, ApiError, FileResponse};
 use crate::config::AppConfig;
 use crate::input::Key;
 use keymap::{is_char, is_ctrl};
@@ -18,13 +18,13 @@ pub enum Msg {
     Key(Key),
     Tick,
     LoginDone {
-        token: Result<String, String>,
+        token: Result<String, ApiError>,
         save_error: Option<String>,
     },
-    FilesLoaded(Result<Vec<FileResponse>, String>),
-    UploadDone(Result<FileResponse, String>),
-    DeleteDone(Result<(String, String), String>),
-    PresignedReady(Result<(String, String), String>),
+    FilesLoaded(Result<Vec<FileResponse>, ApiError>),
+    UploadDone(Result<FileResponse, ApiError>),
+    DeleteDone(Result<(String, String), ApiError>),
+    PresignedReady(Result<(String, String), ApiError>),
 }
 
 pub struct App {
@@ -121,7 +121,7 @@ impl App {
                             Some(previous.min(self.files.len() - 1))
                         };
                     }
-                    Err(err) if self.files.is_empty() && looks_unauthorized(&err) => {
+                    Err(err) if self.files.is_empty() && err.is_unauthorized() => {
                         self.token = None;
                         self.config.access_token = None;
                         tasks::save_config(self.config.clone());
@@ -131,7 +131,10 @@ impl App {
                             "session expired - sign in again".to_owned(),
                         );
                     }
-                    Err(err) => self.notify(NotificationKind::Error, err),
+                    Err(err) => self.notify(
+                        NotificationKind::Error,
+                        format!("failed to load files: {err}"),
+                    ),
                 }
             }
             Msg::UploadDone(result) => {
@@ -597,8 +600,4 @@ fn short_name(name: &str, max_chars: usize) -> String {
     } else {
         short
     }
-}
-
-fn looks_unauthorized(error: &str) -> bool {
-    error.contains("401")
 }
