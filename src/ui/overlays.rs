@@ -7,7 +7,7 @@ use super::components::wrapped_lines;
 use super::theme;
 use crate::app::{App, NotificationKind};
 
-/// Стек уведомлений в правом верхнем углу (в духе LazyVim): новые сверху.
+/// Стек уведомлений в правом нижнем углу: новые снизу, стек растёт вверх.
 pub(super) fn draw_notifications(frame: &mut Frame, app: &App, area: Rect) {
     let items = app.notifications.items();
     if items.is_empty() || area.width < 4 {
@@ -16,13 +16,16 @@ pub(super) fn draw_notifications(frame: &mut Frame, app: &App, area: Rect) {
 
     let width = 46u16.min(area.width.saturating_sub(2));
     let text_width = width.saturating_sub(4).max(1) as usize;
-    let mut y = area.y;
+    let mut bottom = area.bottom();
 
     for item in items {
         let lines = wrapped_lines(&item.text, text_width) as u16;
         let height = lines + 2;
 
-        if y.saturating_add(height) > area.bottom() {
+        let Some(y) = bottom.checked_sub(height) else {
+            break;
+        };
+        if y < area.y {
             break;
         }
 
@@ -48,7 +51,7 @@ pub(super) fn draw_notifications(frame: &mut Frame, app: &App, area: Rect) {
             rect,
         );
 
-        y += height + 1;
+        bottom = y.saturating_sub(1);
     }
 }
 

@@ -18,7 +18,7 @@ pub struct Notification {
     tick: u64,
 }
 
-/// Стек уведомлений: новые сверху, дубли лишь продлевают таймер.
+/// Стек уведомлений: новые первыми в `items()`, дубли лишь продлевают таймер.
 #[derive(Default)]
 pub struct Notifications {
     items: Vec<Notification>,
