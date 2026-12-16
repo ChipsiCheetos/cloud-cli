@@ -134,12 +134,13 @@ cargo build --release
 | `Esc` / `n` | Отмена |
 | `Ctrl+V` | Вставить пароль |
 
-## Smoke-тест сетевого слоя
+## Пример работы с API
 
-Задай переменные окружения и запусти `cargo run`:
+В `examples/smoke.rs` лежит ручной smoke-прогон сетевого слоя: логин, список файлов и опционально загрузка, presigned-ссылка и удаление. В установленный `cloud-cli` он не входит — запускается из клона репозитория.
+
+Задай переменные окружения и запусти:
 
 ```powershell
-$env:CLOUD_SMOKE = "1"                        # включить smoke-тест
 $env:CLOUD_EMAIL = "user@example.com"         # логин
 $env:CLOUD_PASSWORD = "..."                   # пароль логина
 $env:CLOUD_UPLOAD = "D:\path\to\file.bin"     # опц.: загрузка файла
@@ -151,7 +152,7 @@ $env:CLOUD_DELETE_INDEX = "1"                 # опц.: удалить файл
 $env:CLOUD_DELETE_AFTER = "1"                 # опц.: удалить только что загруженный
 $env:CLOUD_DOWNLOAD_ID = "<uuid>"             # опц.: ссылка по явному id
 $env:CLOUD_DELETE_ID = "<uuid>"               # опц.: удалить по явному id
-cargo run
+cargo run --example smoke
 ```
 
 Приоритет источников: `*_ID` > `*_INDEX` > только что загруженный файл (`CLOUD_DELETE_AFTER` требует `CLOUD_UPLOAD` в том же запуске). Список файлов печатается с номерами (1-based); после загрузки ссылка на новый файл выводится автоматически.
@@ -180,7 +181,7 @@ cargo build --release
 - `src/config.rs` — загрузка/сохранение JSON-конфига.
 - `src/input.rs` — перевод `crossterm::KeyEvent` в собственный `Key`.
 - `src/tui.rs` — цикл событий (`EventStream` + `tokio::select!`), synchronized output.
-- `src/smoke.rs` — smoke-тест сетевого слоя.
+- `examples/smoke.rs` — ручной smoke-прогон сетевого слоя (демонстрация `cloud_cli::api`).
 
 ## Лицензия
 

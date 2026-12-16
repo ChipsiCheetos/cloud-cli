@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use cloud_cli::{api, config, smoke, tui};
+use cloud_cli::{api, config, tui};
 
 const HELP: &str = "\
 cloud-cli — TUI client for personal cloud storage
@@ -11,9 +11,6 @@ Usage:
   cloud-cli              launch the TUI
   cloud-cli --help       show this help
   cloud-cli --version    print the version
-
-Environment:
-  CLOUD_SMOKE=1          run the network smoke test instead of the TUI
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,11 +53,6 @@ async fn main() -> Result<()> {
             eprintln!("error: {message}\n\n{HELP}");
             std::process::exit(2);
         }
-    }
-
-    // Smoke-тест сетевого слоя: $env:CLOUD_SMOKE = "1".
-    if std::env::var_os("CLOUD_SMOKE").is_some() {
-        return smoke::run().await;
     }
 
     let config = config::AppConfig::load()?;

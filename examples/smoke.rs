@@ -1,13 +1,17 @@
+//! Ручной smoke-прогон сетевого слоя: логин, список файлов и опционально
+//! загрузка, presigned-ссылка и удаление по env-переменным.
+//!
+//! Запуск: `cargo run --example smoke` (переменные см. в README).
+
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::api::{ApiClient, FileResponse};
-use crate::config::AppConfig;
+use cloud_cli::api::{ApiClient, FileResponse};
+use cloud_cli::config::AppConfig;
 
-/// Smoke-тест сетевого слоя: логин, список файлов и опционально
-/// загрузка, ссылка и удаление по env-переменным.
-pub async fn run() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let mut cfg = AppConfig::load()?;
     let client = ApiClient::new(cfg.base_url.clone())?;
     println!("server: {}", client.base_url());
