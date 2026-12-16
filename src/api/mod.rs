@@ -1,3 +1,5 @@
+mod dto;
+
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -5,45 +7,9 @@ use reqwest::header::LOCATION;
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
 
-/// Ответ сервера на `POST /users/login`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TokenResponse {
-    pub access_token: String,
-    pub token_type: String,
-}
-
-/// Пользователь (`UserResponseSchema`); профиль клиент пока не показывает.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserResponse {
-    pub id: String,
-    pub email: String,
-}
-
-/// Файл (`FileResponseSchema`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FileResponse {
-    pub id: String,
-    pub original_name: String,
-    pub checksum: String,
-    pub size_bytes: i64,
-    pub mime_type: String,
-    pub expires_at: Option<String>,
-    pub created_at: String,
-    pub max_downloads: Option<i32>,
-    pub download_count: i32,
-    pub is_password_protected: bool,
-    pub owner_id: String,
-}
-
-/// Служебный ответ (`StatusResponseSchema`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatusResponse {
-    pub status: String,
-}
+pub use dto::{FileResponse, StatusResponse, TokenResponse, UserResponse};
 
 /// Читает тело ответа и разбирает его как JSON.
 /// Статус проверяем сами: `error_for_status()` выбрасывает тело, а FastAPI

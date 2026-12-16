@@ -1,7 +1,8 @@
 [package]
-name = "rustcli"
+name = "cloud-cli"
 version = "0.1.0"
 edition = "2024"
+description = "TUI client for the s3-cloud file-sharing service"
 
 [dependencies]
 anyhow = "1.0.105"

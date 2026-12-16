@@ -11,7 +11,8 @@ use tokio::sync::mpsc;
 use crate::api::ApiClient;
 use crate::app::{App, Msg};
 use crate::config::AppConfig;
-use crate::view;
+use crate::input::Key;
+use crate::ui::{self, ViewState};
 
 /// Запускает TUI. Терминал восстанавливается при любом исходе:
 /// `ratatui::init()` уже ставит panic hook, а `restore()` ниже
@@ -32,16 +33,19 @@ async fn run_loop(
     let mut app = App::new(tx, client, config);
     app.start();
 
+    let mut view = ViewState::default();
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
 
     while !app.should_quit {
-        draw_frame(terminal, &mut app)?;
+        draw_frame(terminal, &app, &mut view)?;
 
         tokio::select! {
             maybe_event = events.next() => match maybe_event {
-                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press => {
-                    app.update(Msg::Key(key));
+                Some(Ok(Event::Key(event))) if event.kind == KeyEventKind::Press => {
+                    if let Some(key) = Key::from_event(event) {
+                        app.update(Msg::Key(key));
+                    }
                 }
                 Some(Ok(_)) => {}
                 Some(Err(err)) => return Err(err).context("failed to read a terminal event"),
@@ -63,12 +67,16 @@ async fn run_loop(
 ///
 /// При ресайзе ratatui перерисовывает всё заново, и без синхронизации
 /// терминал успевает показать пустой экран между кадрами.
-fn draw_frame(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<()> {
+fn draw_frame(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &App,
+    view: &mut ViewState,
+) -> Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)
         .context("failed to begin a synchronized frame")?;
 
     let draw_result = terminal
-        .draw(|frame| view::draw(frame, app))
+        .draw(|frame| ui::draw(frame, app, view))
         .map(|_| ())
         .context("failed to draw the frame");
 
